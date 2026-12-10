@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lake Ontario Plastic Drift</title>
+<meta name="claude:search" content="An interactive map of Lake Ontario where you choose a spot on the lake, release a single batch of floating plastic and watch where it drifts over the next year. The spread is shown as a glowing heatmap over a dark blue lake, with a time slider, season picker and running statistics. Similar to ocean plastic drift simulators built on Markov transition matrices.">
+<style>
+/* Barlow by the Barlow Project Authors, SIL Open Font License 1.1 (openfontlicense.org); kept here so the page works offline */
+@font-face{font-family:"Barlow";src:url(fonts/barlow-400.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Barlow";src:url(fonts/barlow-500.woff2) format("woff2");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Barlow";src:url(fonts/barlow-600.woff2) format("woff2");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Barlow Semi Condensed";src:url(fonts/barlow-semi-condensed-600.woff2) format("woff2");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Barlow Semi Condensed";src:url(fonts/barlow-semi-condensed-700.woff2) format("woff2");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Barlow Semi Condensed";src:url(fonts/barlow-semi-condensed-500-italic.woff2) format("woff2");font-weight:500;font-style:italic;font-display:swap}
+/* A nautical chart sheet: graduated frame, ruled margins, depths from the model grid.
+   Nothing but debris uses the heat colours; orange is the one action colour. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#f3f4f1,#0d1216);--ink:light-dark(#10202b,#e4ebef);--mute:light-dark(#566673,#93a4b0);
+ --land:light-dark(#e2e4de,#1a2127);--water:light-dark(#11405f,#0b2c42);--coast:light-dark(#0c2638,#7fa2b8);
+ --deeper:light-dark(rgba(2,22,40,.11),rgba(0,6,14,.17));--contour:light-dark(rgba(196,224,240,.3),rgba(160,200,222,.26));--sound:light-dark(rgba(214,233,243,.72),rgba(176,208,226,.66));
+ --line:light-dark(#b9c0bd,#34424d);--edge:light-dark(#808a87,#5c6f7d);--acc:#f57d15;--focus:light-dark(#b8540a,#f57d15)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+::selection{background:var(--acc);color:#111}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+/* the sheet narrows on short screens so the chart and its controls share one view */
+.wrap{--pad:max(3vw,14px);max-width:max(340px,min(1440px,calc(62svh*2.33 + 2*var(--pad))));margin:0 auto;padding:clamp(14px,2.4vw,32px) var(--pad) 56px}
+.sheet{container-type:inline-size;border:2px solid var(--ink)}
+h1,h2,h3{font-family:"Barlow Semi Condensed",sans-serif;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);font-weight:700;line-height:1.05}
+h2{font-size:22px;font-weight:600;line-height:1.2}
+h3{font-size:17px;font-weight:600;line-height:1.3}
+p{text-wrap:pretty}
+header{padding:16px 18px 14px;border-bottom:1px solid var(--ink)}
+.lede{margin:6px 0 0;color:var(--mute);max-width:62ch}
+.mapwrap{position:relative}
+.fig{position:relative;aspect-ratio:2.33/1;width:100%;background:var(--land);overflow:hidden;cursor:crosshair}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.plate{background:rgba(8,20,30,.85);color:#fff;pointer-events:none}
+.hint{position:absolute;z-index:2;left:8px;top:22px;max-width:142px;padding:6px 10px;font-size:13px;font-weight:600;line-height:1.3;transition:opacity .4s}
+.hint.off{opacity:0}
+.day{position:absolute;left:8px;top:22px;padding:4px 9px;font:700 16px/1.25 "Barlow Semi Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.day small{display:block;font:500 12px/1.3 Barlow,sans-serif;color:#b9c8d2}
+.scalebar{position:absolute;right:24px;bottom:20px;font-size:11px;line-height:1;pointer-events:none;font-variant-numeric:tabular-nums}
+.scalebar i{display:flex;height:5px;border:1px solid var(--ink);margin-top:3px}.scalebar i::before{content:"";width:50%;background:var(--ink)}
+.scalebar span{display:flex;justify-content:space-between;margin-inline:-3px -18px}.scalebar b{font-weight:400}
+
+/* margins of the sheet: ruled, not boxed */
+.key{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 22px;padding:12px 18px 8px;border-top:1px solid var(--ink);font-size:14px;line-height:20px;color:var(--mute)}
+.key:not(.fine){padding-bottom:8px}.scale{flex:1 1 100%;padding-top:2px}
+.bar{height:10px} /* filled from STOPS in the script, so it always matches the map */
+/* the colour scale is logarithmic over three decades, so the labels belong at exact thirds */
+.ticks{position:relative;height:24px;font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.ticks span{position:absolute;top:6px;left:var(--at);transform:translateX(-50%)}
+.ticks span::before{content:"";position:absolute;left:50%;top:-5px;height:5px;border-left:1px solid currentColor}
+.ticks span:first-child{transform:none}.ticks span:first-child::before{left:0}
+.ticks span:last-child{left:auto;right:0;transform:none}.ticks span:last-child::before{left:auto;right:0}
+.spotkey{display:flex;align-items:center;gap:8px}.spotkey svg{width:20px;height:20px;flex:none;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-dasharray:.1 3.93}
+.panel{padding:16px 18px 18px;border-top:1px solid var(--ink)}
+.panel h2{margin-bottom:12px}.panel h3{margin:14px 0 6px}
+.say{margin:6px 0 0;font-size:14px;color:var(--mute);max-width:60ch}
+button{font:500 15px Barlow,sans-serif;color:var(--ink);cursor:pointer}
+.places{display:grid;grid-template-columns:repeat(3,1fr);border:solid var(--edge);border-width:1px 0 0 1px}
+.places button{min-height:44px;padding:4px 10px;text-align:left;line-height:1.2;background:none;border:solid var(--edge);border-width:0 1px 1px 0}
+.seg{display:grid;grid-template-columns:repeat(6,1fr);border:1px solid var(--ink)}
+.seg button{border:0;border-left:1px solid var(--edge);background:none;min-height:44px;padding:0}.seg button:first-child{border-left:0}
+.places button:hover,.seg button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.places button:active,.seg button:active,.acts button:active,.fail button:active{background:color-mix(in srgb,var(--ink) 20%,transparent)}
+.places button[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.places button:focus-visible,.seg button:focus-visible{outline-offset:-4px}
+.places button[aria-pressed=true]:focus-visible,.seg button[aria-pressed=true]:focus-visible{outline-color:var(--acc)}
+details{margin-top:8px}summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500}
+summary::-webkit-details-marker{display:none}summary svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;transition:transform .2s}
+details[open] summary svg{transform:rotate(90deg)}
+fieldset{border:0;margin:0;padding:0}legend{padding:0;font-size:14px;color:var(--mute)}
+label.opt{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}label.opt input{width:20px;height:20px;margin:0;accent-color:var(--focus)}
+.time{display:grid;grid-template-columns:48px 1fr;column-gap:14px;align-items:start}
+.play{width:48px;height:48px;border-radius:50%;border:0;padding:0;background:var(--acc);color:#111;display:grid;place-items:center}
+.play svg{width:20px;height:20px;fill:currentColor}.play .b,.play.on .a{display:none}.play.on .b{display:block}
+.play:disabled{opacity:.35;cursor:default}
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;margin:0;height:48px;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border:1px solid var(--ink);background:linear-gradient(var(--acc),var(--acc)) 0 0/var(--p,0%) 100% no-repeat}
+input[type=range]::-moz-range-track{height:4px;border:1px solid var(--ink)}input[type=range]::-moz-range-progress{height:4px;background:var(--acc)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:26px;margin-top:-11px;background:var(--acc);border:2px solid var(--ink);border-radius:0}
+input[type=range]::-moz-range-thumb{box-sizing:border-box;width:16px;height:26px;background:var(--acc);border:2px solid var(--ink);border-radius:0}
+input[type=range]:disabled{opacity:.4;cursor:default}
+/* the strip lines up with the slider's thumb centre, which travels inside an 8px inset */
+.axis{position:relative;height:44px;margin:-6px 8px 0;font-size:12px;line-height:16px;color:var(--mute)}
+.axis span{position:absolute;top:0;padding-left:4px;border-left:1px solid var(--line);height:16px;overflow:hidden;white-space:nowrap}
+.axis b{position:absolute;top:19px;height:25px;padding-top:9px;font-weight:500;line-height:16px;overflow:hidden;white-space:nowrap;color:var(--ink)}
+.axis b::before{content:"";position:absolute;inset:0 0 auto;height:6px;border:1px solid var(--ink)}.axis b:nth-of-type(even)::before{background:var(--ink)}
+.time{position:relative}.used{position:absolute;left:0;top:64px;width:54px;font-size:12px;line-height:14px;color:var(--mute)}
+.speed>span{flex:none}.speed{grid-column:1/-1;display:flex;align-items:center;gap:14px;margin:12px 0 0;font-size:14px;color:var(--mute)}.speed .seg{grid-template-columns:repeat(3,1fr);flex:0 1 264px}
+.acts[hidden]{display:none}.fail{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:0;padding:12px 24px;border-top:1px solid var(--ink);font-weight:500}.fail[hidden]{display:none}.fail p{margin:0;flex:0 1 auto}.fail button{min-height:44px;padding:6px 14px;background:none;border:1px solid var(--ink)}.fail button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.sr{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.fig:focus-visible{outline:none}.fig:focus-visible::after{content:"";position:absolute;inset:0;border:3px solid var(--focus);pointer-events:none}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.acts button{min-height:44px;padding:6px 14px;background:none;border:1px solid var(--ink)}.acts button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent)}
+#linkbox{display:block}#linkbox[hidden]{display:none}#link{display:block;width:100%;min-height:44px;margin-top:4px;padding:0 10px;font:400 16px Barlow,sans-serif;color:var(--ink);background:none;border:1px solid var(--edge)}
+.result{margin:0;font-size:18px;line-height:1.5;max-width:58ch}
+.result b{font-weight:600;font-variant-numeric:tabular-nums}
+.shorechart{height:132px;position:relative;margin-top:4px}.shorechart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.shorechart text{font:500 12px Barlow,sans-serif;fill:var(--mute)}
+.notes{display:grid;grid-template-columns:1fr;gap:26px;padding:20px 18px 26px;border-top:1px solid var(--ink)}
+.which p{margin:4px 0 10px}table{border-collapse:collapse;margin:0 0 14px;font-size:15px}th,td{padding:6px 28px 6px 0;text-align:left;border-bottom:1px solid var(--line);color:var(--mute)}th{font-weight:600;color:var(--ink);border-bottom-color:var(--ink)}
+.notes h2{margin-bottom:8px}.notes p,.notes li{color:var(--mute);max-width:68ch;text-wrap:pretty}.notes p{margin:0 0 12px}.notes ul{margin:0;padding-left:18px}.notes li{margin-bottom:8px}
+
+@container (min-width:600px){
+ .key:not(.fine){padding-bottom:2px}
+ .speed{grid-column:2;margin:10px 8px 0}
+ .day{left:32px;top:32px;font-size:19px}
+ .hint{left:32px;top:32px;max-width:190px;font-size:14px;padding:7px 12px}
+ .scalebar{right:50px;bottom:30px;font-size:12px}
+ .scale{flex:1 1 200px;max-width:480px;padding-top:5px}
+}
+@container (min-width:740px){
+ .work{display:grid;grid-template-columns:minmax(340px,5fr) 7fr;grid-template-rows:auto auto auto auto 1fr}
+ .key{grid-area:1/1/2/3}.fine{grid-area:2/1/3/3;border-top:0;padding-top:0}.release{grid-area:3/1/5/2}.season{grid-area:5/1;border-top:0;padding-top:0}.when{grid-area:3/2}.happened{grid-area:4/2/6/3}.when,.happened{border-left:1px solid var(--ink)}
+ .notes{grid-template-columns:1fr 1fr;gap:40px}.panel,.key,.notes{padding-inline:24px}
+}
+/* wide enough for the title block to sit on the land north-west of the lake */
+@container (min-width:1040px){
+ header{position:absolute;z-index:1;left:22px;top:22px;width:min(29%,372px);padding:14px 0 0 16px;border:0;pointer-events:none}
+ h1{font-size:clamp(27px,2.75cqw,36px)}.lede{font-size:15px;line-height:1.4}
+ .day{left:auto;right:36px;top:auto;bottom:64px;font-size:22px;padding:6px 12px}.day small{font-size:13px}
+ .hint{left:45.5%;top:auto;bottom:34px;transform:translateX(-50%);max-width:none;white-space:nowrap;font-size:clamp(13px,1.1cqw,15px);padding:8px 12px}
+}
+@media(max-height:720px){.wrap{max-width:max(340px,min(1440px,calc(54svh*2.33 + 2*var(--pad))));padding-top:12px}header{padding-block:10px}.lede{max-width:none}}
+@media(max-width:620px){.wrap{padding-inline:0;padding-top:0}.sheet{border-width:0 0 2px}.fig{aspect-ratio:1.72/1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap"><main class="sheet">
+<div class="mapwrap">
+<header>
+ <h1>Where does plastic in Lake Ontario drift?</h1>
+ <p class="lede">Release one batch of floating plastic anywhere on the lake and watch where the currents carry it over the next year.</p>
+</header>
+<div class="fig" id="fig" tabindex="0" role="application" aria-label="Map of Lake Ontario. Aim with the arrow keys, hold Shift for bigger steps, and press Enter to release plastic. After that, Space plays and pauses. The named places are also buttons below the map.">
+ <canvas id="cv" aria-hidden="true"></canvas>
+ <div class="day plate" id="day" hidden>Day 0<small>April currents</small></div>
+ <div class="scalebar" id="scalebar" aria-hidden="true"><span><b>0</b><b>40 km</b></span><i></i></div>
+ <div class="hint plate" id="hint">Loading lake model…</div>
+</div>
+</div>
+
+<div class="fail" id="fail" role="alert" hidden><p id="failText"></p><button type="button" id="retry">Try again</button></div>
+<p class="sr" id="live" role="status"></p>
+<noscript><p class="fail">This map needs JavaScript to run.</p></noscript>
+
+<div class="work">
+<div class="key">
+ <div>Share of the plastic in each 2&nbsp;km square</div>
+ <div class="scale"><div class="bar" id="bar"></div><div class="ticks"><span style="--at:0%">0.001%</span><span style="--at:33.333%">0.01%</span><span style="--at:66.667%">0.1%</span><span style="--at:100%">1%+</span></div></div>
+</div>
+<section class="panel release">
+ <h2>Release plastic</h2>
+ <div class="places" id="places" role="group" aria-label="Release from a place"></div>
+ <p class="say">Or choose any spot on the lake.</p>
+</section>
+<section class="panel when" aria-label="Time">
+ <div class="time">
+  <span class="used" aria-hidden="true">Currents used</span>
+  <button class="play" id="play" aria-label="Play" disabled><svg class="a" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 2.5 17 10 5.5 17.5z"/></svg><svg class="b" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4.2v14H4zM11.8 3H16v14h-4.2z"/></svg></button>
+  <div><input type="range" id="t" min="0" max="182" value="0" step="1" disabled aria-label="Days since release"><div class="axis" id="axis" aria-hidden="true"></div></div>
+  <div class="speed"><span id="slabel">Speed</span><div class="seg" id="speed" role="group" aria-labelledby="slabel"><button type="button" data-v="2" aria-pressed="false">Slow</button><button type="button" data-v="1" aria-pressed="true">Normal</button><button type="button" data-v="0.4" aria-pressed="false">Fast</button></div></div>
+ </div>
+</section>
+<section class="panel season">
+ <h2 id="mlabel">Release month</h2>
+ <div class="seg" id="months" role="group" aria-labelledby="mlabel">
+  <button data-m="jan" aria-pressed="false">Jan</button><button data-m="feb" aria-pressed="false">Feb</button><button data-m="april" aria-pressed="true">Apr</button><button data-m="may" aria-pressed="false">May</button><button data-m="july" aria-pressed="false">Jul</button><button data-m="oct" aria-pressed="false">Oct</button>
+ </div>
+ <p class="say" id="mnote">The model has currents for these six months only.</p>
+ <details><summary><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1.5 8.5 6 4 10.5"/></svg>Options</summary>
+  <fieldset id="currents"><legend>Which currents to use</legend>
+   <label class="opt"><input type="radio" name="cur" id="adv" checked>Follow the seasons</label>
+   <label class="opt"><input type="radio" name="cur" id="fixed"><span id="fixedText">Keep April's currents all year</span></label>
+   <label class="opt"><input type="radio" name="cur" id="mean">Use the average of all six months</label>
+  </fieldset></details>
+</section>
+<div class="key fine">
+ <div class="spotkey"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/></svg>Cluster holding 10% or more of the plastic</div>
+ <div>Brighter means plastic is more likely to be there. These are chances, not a forecast. Depths in metres, from the model grid. Not for navigation.</div>
+</div>
+<section class="panel happened">
+ <h2>What happened</h2>
+ <p class="result" id="result">Nothing released yet. Choose a place or a spot on the lake to start.</p>
+ <div class="acts" id="acts" hidden><button type="button" id="again" hidden></button><button type="button" id="other" hidden></button><button type="button" id="copy">Copy link to this release</button></div>
+ <label class="say" id="linkbox" hidden>Copy this link <input id="link" readonly></label>
+ <div id="shorebox" hidden><h3>Share of the plastic along the shore</h3>
+ <p class="say" id="jumps">Dotted lines show where the model switches to another month's currents. Sudden jumps there come from the switch.</p>
+ <div class="shorechart" id="spark" role="img" aria-label=""><svg></svg></div></div>
+</section>
+</div>
+
+<section class="notes">
+ <div>
+  <h2>How the map works</h2>
+  <p>The lake is divided into 4,732 squares, each about 2&nbsp;km wide. Simulated test floats were released every 500&nbsp;m across the lake and followed for two days through a computer model of its surface currents in 2009. Where they ended up gives the chance of plastic moving from each square to any other in two days. This was done for six months of the year.</p>
+  <p>Your plastic all starts in one square, on the 1st of the month you choose. The map then uses those chances to work out where it could be two days later, and repeats that step for a year.</p>
+  <details class="which"><summary><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1.5 8.5 6 4 10.5"/></svg>Which currents are used in each month</summary>
+   <p>With "Follow the seasons", the other six months borrow currents from a nearby month that has them.</p>
+   <table><thead><tr><th scope="col">Time of year</th><th scope="col">Currents used</th></tr></thead><tbody>
+    <tr><td>December and January</td><td>January</td></tr><tr><td>February and March</td><td>February</td></tr><tr><td>April</td><td>April</td></tr><tr><td>May and June</td><td>May</td></tr><tr><td>July to September</td><td>July</td></tr><tr><td>October and November</td><td>October</td></tr>
+   </tbody></table>
+   <p>With "Use the average of all six months", every step uses the six months' chances averaged equally.</p>
+  </details>
+ </div>
+ <div>
+  <h2>Keep in mind</h2>
+  <ul>
+   <li>The map shows chances. A real piece of plastic would follow just one path through the bright areas.</li>
+   <li>Plastic never leaves the lake in this model. It doesn't wash up, sink, break down or flow out through the St. Lawrence River.</li>
+   <li>"Along the shore" means floating in a square at the lake's edge. It doesn't mean washed up on land.</li>
+   <li>Trust the overall pattern more than any single square. The chances for each square come from only about 48 test floats, released in three short runs.</li>
+   <li>In some months, a few squares had no test floats. There, the model assumes half the plastic stays put and half moves to the nearest square.</li>
+  </ul>
+ </div>
+</section>
+</main></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const fig=$('fig'),cv=$('cv'),ctx=cv.getContext('2d'),hint=$('hint'),slider=$('t'),playB=$('play');
+const MONTHS=['jan','feb','april','may','july','oct'],NAME={jan:'January',feb:'February',april:'April',may:'May',july:'July',oct:'October',mean:'Average'};
+const START={jan:0,feb:1,april:3,may:4,july:6,oct:9};
+const CAL=['jan','feb','feb','april','may','may','july','july','july','oct','oct','jan']; // calendar month -> matrix
+const STEPS=182,KX=Math.cos(43.7*Math.PI/180),KM=111.2,BOX={lon0:-79.98,lon1:-75.98,lat0:43.13,lat1:44.3};
+// release points ("at") sit just offshore; "dot" is the town itself, "a" where its name goes, "s" shown on small charts
+const PLACES=[
+ {n:'Toronto',at:[-79.37,43.6],dot:[-79.385,43.645],a:'l',s:1},{n:'Hamilton',at:[-79.77,43.3],dot:[-79.865,43.265],a:'bs',s:1},
+ {n:'Port Dalhousie',at:[-79.26,43.23],dot:[-79.268,43.197],a:'bl'},{n:'Niagara River',at:[-79.07,43.29],dot:[-79.07,43.255],a:'r',water:1},
+ {n:'Oshawa',at:[-78.82,43.84],dot:[-78.83,43.875],a:'t'},{n:'Cobourg',at:[-78.17,43.93],dot:[-78.165,43.962],a:'t'},
+ {n:'Rochester',at:[-77.6,43.29],dot:[-77.612,43.248],a:'br',s:1},{n:'Oswego',at:[-76.52,43.49],dot:[-76.505,43.455],a:'br',s:1},{n:'Kingston',at:[-76.525,44.161],dot:[-76.49,44.235],a:'tl',s:1}];
+let towns=[]; // where each town's dot and name are drawn on the map
+let G=null,month='april',release=-1,frames=[],t=0,timer=null,base=null,names=null,view=null,look=null,img=null,cellAt=null,N=0;
+let job=0,speed=1; // job numbers requests, so a late download cannot overwrite a newer one
+const loaded={};
+
+function loadScript(src){return new Promise((ok,no)=>{
+ const s=document.createElement('script'),end=f=>()=>{clearTimeout(late);if(f===no)s.remove();f()},late=setTimeout(end(no),60000);
+ s.src=src;s.onload=end(ok);s.onerror=end(no);document.body.append(s)})}
+function loadMonth(m){
+ if(!loaded[m])loaded[m]=loadScript(`data2km/${m}.js`).then(()=>{const T=window.MONTHS[m];
+  T.rowptr=Int32Array.from(T.rowptr);T.col=Int32Array.from(T.col);T.val=Float64Array.from(T.val);return T}).catch(e=>{delete loaded[m];throw e});
+ return loaded[m];
+}
+
+function layout(){
+ const r=fig.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+ cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr);
+ const big=r.width>=600,fx=big?22:0,fy=big?22:16; // graduated frame: all round on large charts, top and bottom on phones
+ const w=(BOX.lon1-BOX.lon0)*KX,h=BOX.lat1-BOX.lat0,s=Math.min((r.width-2*fx)/w,(r.height-2*fy)/h);
+ view={s,dpr,big,fx,fy,ox:(r.width-w*s)/2,oy:(r.height-h*s)/2,W:r.width,H:r.height};
+ $('scalebar').lastElementChild.style.width=40/KM*s+'px';
+ buildLookup();
+}
+const px=(lon,lat)=>[view.ox+(lon-BOX.lon0)*KX*view.s,view.oy+(BOX.lat1-lat)*view.s];
+const unpx=(x,y)=>[BOX.lon0+(x-view.ox)/view.s/KX,BOX.lat1-(y-view.oy)/view.s];
+
+// nearest water cell to a lon/lat, searching around the affine estimate of its grid position
+
+function cellNear(lon,lat,maxKm){
+ const [p,q,r]=G.affLon,[u,v,w]=G.affLat,det=p*v-q*u;
+ const fi=((lon-r)*v-(lat-w)*q)/det,fj=(p*(lat-w)-u*(lon-r))/det;
+ const ci=Math.round(fi),cj=Math.round(fj);let best=-1,bd=maxKm;
+ for(let i=ci-2;i<=ci+2;i++)for(let j=cj-2;j<=cj+2;j++){
+  if(i<1||j<1||i>G.nx||j>G.ny)continue;const k=cellAt[(i-1)+(j-1)*G.nx];if(k<0)continue;
+  const d=Math.hypot((G.lon[k]-lon)*111.2*KX,(G.lat[k]-lat)*111.2);if(d<bd){bd=d;best=k}}
+ return best;
+}
+function buildLookup(){ // one low-res raster: which cell each pixel belongs to
+ const f=view.W>700?0.5:1,RW=Math.ceil(view.W*f),RH=Math.ceil(view.H*f);
+ look=new Int32Array(RW*RH);
+ for(let y=0;y<RH;y++)for(let x=0;x<RW;x++){const[lon,lat]=unpx((x+.5)/f,(y+.5)/f);look[y*RW+x]=cellNear(lon,lat,1.6)}
+ img=document.createElement('canvas');img.width=RW;img.height=RH;
+}
+
+function lakePath(c){c.beginPath();for(const ring of G.coast){ring.forEach((p,i)=>{const[x,y]=px(p[0],p[1]);i?c.lineTo(x,y):c.moveTo(x,y)});c.closePath()}}
+
+function inner(c){c.beginPath();c.rect(view.fx,view.fy,view.W-2*view.fx,view.H-2*view.fy)}
+function text(c,s,x,y,o){c.font=o.font;c.textAlign=o.align||'left';c.textBaseline=o.base||'alphabetic';if('letterSpacing'in c)c.letterSpacing=o.track||'0px';c.fillStyle=o.color;c.fillText(s,x,y)}
+function drawBase(){
+ base=document.createElement('canvas');base.width=cv.width;base.height=cv.height;
+ const b=base.getContext('2d'),probe=document.createElement('i');document.body.append(probe);
+ const col=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color};
+ const {W,H,fx,fy,big}=view,ink=col('--ink'),paper=col('--bg'),sound=col('--sound'),SC='"Barlow Semi Condensed",sans-serif',small=Math.max(11,Math.min(14,W*.0105));
+ b.setTransform(view.dpr,0,0,view.dpr,0,0);
+ b.fillStyle=paper;b.fillRect(0,0,W,H);
+ b.save();inner(b);b.clip();
+ b.fillStyle=col('--land');b.fillRect(0,0,W,H);
+ lakePath(b);b.fillStyle=col('--water');b.fill('evenodd');
+ // depths: each contour darkens what lies deeper
+ b.save();lakePath(b);b.clip('evenodd');
+ const[qx,qy]=px(-77.72,44.06);b.beginPath();b.rect(0,qy,W,H);b.rect(qx,0,W,qy);b.clip(); // the main lake only, not the inland waters to the north
+ for(const c of G.contours){
+  b.beginPath();for(const l of c.lines){l.forEach((p,i)=>{const[x,y]=px(p[0],p[1]);i?b.lineTo(x,y):b.moveTo(x,y)});b.closePath()}
+  if(c.depth>10){b.fillStyle=col('--deeper');b.fill('evenodd')}
+  if(big||c.depth>10){b.strokeStyle=col('--contour');b.lineWidth=c.depth===100?1.1:.7;b.stroke()}}
+ b.restore();
+ lakePath(b);b.strokeStyle=col('--coast');b.lineWidth=big?.8:.6;b.stroke();
+ // the lake's name, then soundings that keep clear of it
+ const[nx,ny]=px(-78.02,43.6),size=W*(big?.03:.036);
+ b.save();b.translate(nx,ny);b.rotate(-.07);text(b,'LAKE ONTARIO',0,0,{font:`italic 500 ${size}px ${SC}`,align:'center',base:'middle',track:`${size*.42}px`,color:sound});const nw=b.measureText('LAKE ONTARIO').width/2;b.restore();
+ if(big){
+  const F=`italic 500 ${small}px ${SC}`;let deep=0;for(let k=0;k<N;k++)if(G.depth[k]>G.depth[deep])deep=k;
+  const[dx,dy]=px(G.lon[deep],G.lat[deep]),taken=[[dx-10,dy-12,dx+120,dy+12],[nx-nw-12,ny-size*1.6,nx+nw+12,ny+size*1.6]];
+  b.strokeStyle=sound;b.lineWidth=1;b.beginPath();b.moveTo(dx-4,dy);b.lineTo(dx+4,dy);b.moveTo(dx,dy-4);b.lineTo(dx,dy+4);b.stroke();
+  text(b,`${G.depth[deep]} deepest square`,dx+8,dy,{font:F,base:'middle',color:sound});
+  for(let j=0;j<6;j++)for(let i=0;i<13;i++){const k=cellNear(-79.7+i*.29+(j%2)*.145,43.3+j*.145,1.5);if(k<0||G.shore[k])continue;const[x,y]=px(G.lon[k],G.lat[k]);
+   if(taken.some(q=>x>q[0]-12&&x<q[2]+12&&y>q[1]-7&&y<q[3]+7))continue;text(b,String(G.depth[k]),x,y,{font:F,align:'center',base:'middle',color:sound})}
+  // north arrow
+  const[ax,ay]=px(-78.72,44.13),R=Math.max(13,W*.017);b.strokeStyle=b.fillStyle=ink;b.lineWidth=1;b.beginPath();b.arc(ax,ay,R*.62,0,7);b.stroke();
+  b.beginPath();b.moveTo(ax,ay-R*1.25);b.lineTo(ax+R*.3,ay+R*.1);b.lineTo(ax,ay);b.closePath();b.fill();
+  b.beginPath();b.moveTo(ax,ay-R*1.25);b.lineTo(ax-R*.3,ay+R*.1);b.lineTo(ax,ay);b.closePath();b.fillStyle=paper;b.fill();b.stroke();b.beginPath();b.moveTo(ax,ay);b.lineTo(ax,ay+R);b.stroke();
+  text(b,'N',ax,ay-R*1.45,{font:`600 ${small+2}px ${SC}`,align:'center',color:ink});
+ }
+ // towns upright, water italic, as charts letter them; a layer of their own, so debris never runs through a name
+ towns=[];names=document.createElement('canvas');names.width=cv.width;names.height=cv.height;
+ const n=names.getContext('2d');n.setTransform(view.dpr,0,0,view.dpr,0,0);inner(n);n.clip();
+ for(const p of PLACES){if(!big&&!p.s)continue;const[x,y]=px(p.dot[0],p.dot[1]),f=big?Math.max(12,Math.min(16,W*.0122)):11,g=f*.55;
+  if(!p.water){n.beginPath();n.arc(x,y,big?3:2.2,0,7);n.fillStyle=paper;n.fill();n.strokeStyle=ink;n.lineWidth=1.3;n.stroke()}
+  const o={l:[-g,0,'right','middle'],r:[g,f*.7,'left','middle'],t:[0,-g,'center','alphabetic'],bl:[g*.4,g,'right','top'],bs:[Math.max(-g*2,view.fx+4-x),g,'left','top'],br:[g*.8,g*.6,'left','top'],tl:[-g,-g*.1,'right','alphabetic']}[p.a];
+  n.font=`${p.water?'italic 500':'600'} ${f}px ${SC}`;n.textAlign=o[2];n.textBaseline=o[3];if('letterSpacing'in n)n.letterSpacing='0px';n.strokeStyle=col('--land');n.lineWidth=4;n.lineJoin='round';n.strokeText(p.n,x+o[0],y+o[1]);const m=n.measureText(p.n),tx=x+o[0],ty=y+o[1];towns.push({p,x,y,box:[tx-m.actualBoundingBoxLeft-4,ty-m.actualBoundingBoxAscent-5,tx+m.actualBoundingBoxRight+4,ty+m.actualBoundingBoxDescent+5]}); // clears rivers behind the name
+  text(n,p.n,x+o[0],y+o[1],{font:`${p.water?'italic 500':'600'} ${f}px ${SC}`,align:o[2],base:o[3],color:ink})}
+ b.restore();
+ // graduated frame: ten-minute bars, a figure every half degree
+ const bar=big?6:4,edge=(v,step)=>Math.ceil(v/step-1e-6)*step,[l0,t0]=unpx(fx,fy),[l1,t1]=unpx(W-fx,H-fy);
+ const deg=(v,c)=>{const a=Math.abs(v)+1e-6,d=Math.floor(a),m=Math.round((a-d)*60);return m?`${d}°${m}′`:`${d}°${c}`};
+ b.fillStyle=ink;
+ for(let v=edge(l0,1/6)-1/6;v<l1;v+=1/6){if(Math.round(v*6)&1)continue;const x0=Math.max(fx,px(v,0)[0]),x1=Math.min(W-fx,px(v+1/6,0)[0]);if(x1>x0){b.fillRect(x0,fy-bar,x1-x0,bar);b.fillRect(x0,H-fy,x1-x0,bar)}}
+ if(big)for(let v=edge(t1,1/6)-1/6;v<t0;v+=1/6){if(Math.round(v*6)&1)continue;const y0=Math.max(fy,px(0,v+1/6)[1]),y1=Math.min(H-fy,px(0,v)[1]);if(y1>y0){b.fillRect(fx-bar,y0,bar,y1-y0);b.fillRect(W-fx,y0,bar,y1-y0)}}
+ b.strokeStyle=ink;b.lineWidth=1;b.strokeRect(fx-.5,fy-.5,W-2*fx+1,H-2*fy+1);b.strokeRect(fx-bar-.5,fy-bar-.5,W-2*fx+2*bar+1,H-2*fy+2*bar+1);
+ const fl={font:`500 11px Barlow,sans-serif`,align:'center',base:'middle',color:ink},mid=(fy-bar)/2,every=KX*view.s/2<44?1:.5;
+ for(let v=edge(l0,every);v<l1;v+=every){const x=px(v,0)[0];if(x<fx+22||x>W-fx-22)continue;text(b,deg(v,'W'),x,mid+.5,fl);text(b,deg(v,'W'),x,H-mid+.5,fl)}
+ if(big)for(let v=edge(t1,.5);v<t0;v+=.5){const y=px(0,v)[1];if(y<fy+22||y>H-fy-22)continue;for(const[x,a]of[[mid,-1],[W-mid,1]]){b.save();b.translate(x,y);b.rotate(a*Math.PI/2);text(b,deg(v,'N'),0,.5,fl);b.restore()}}
+ probe.remove();
+}
+
+// debris colours: opaque, lightness rises evenly, and the faintest step keeps at least 3:1 against the water in both themes
+const STOPS=[[206,92,184],[233,86,133],[255,119,97],[255,164,78],[255,211,84],[252,250,183]];
+$('bar').style.background=`linear-gradient(90deg,${STOPS.map(c=>`rgb(${c})`)})`;
+const LUT=new Uint32Array(256);
+for(let n=0;n<256;n++){const u=n/255*(STOPS.length-1),i=Math.min(STOPS.length-2,u|0),c=STOPS[i].map((x,k)=>Math.round(x+(STOPS[i+1][k]-x)*(u-i)));
+ LUT[n]=(255<<24|c[2]<<16|c[1]<<8|c[0])>>>0}
+const MINV=1e-5;
+// tight clusters of cells above 1% that together hold a lot of the debris; easy to miss on the map without a mark
+const SPOT_SHARE=.1,SPOT_KM=14;
+function clusters(p){
+ const on=new Set(),out=[];for(let k=0;k<N;k++)if(p[k]>=.01)on.add(k);
+ for(const first of on){on.delete(first);const stack=[first],g=[];
+  while(stack.length){const k=stack.pop(),c=G.cells[k],ci=c%G.nx,cj=c/G.nx|0;g.push(k);
+   for(let i=Math.max(0,ci-2);i<=Math.min(G.nx-1,ci+2);i++)for(let j=Math.max(0,cj-2);j<=Math.min(G.ny-1,cj+2);j++){const q=cellAt[i+j*G.nx];if(on.delete(q))stack.push(q)}}
+  const share=g.reduce((a,k)=>a+p[k],0);if(share<SPOT_SHARE)continue;
+  const lon=g.reduce((a,k)=>a+p[k]*G.lon[k],0)/share,lat=g.reduce((a,k)=>a+p[k]*G.lat[k],0)/share;
+  const span=Math.hypot((Math.max(...g.map(k=>G.lon[k]))-Math.min(...g.map(k=>G.lon[k])))*KX,Math.max(...g.map(k=>G.lat[k]))-Math.min(...g.map(k=>G.lat[k])))*KM;
+  if(span<=SPOT_KM)out.push({g,share,lon,lat})}
+ return out.sort((a,b)=>b.share-a.share);
+}
+function hotspots(p){
+ const out=[];
+ for(const{g,share}of clusters(p)){
+  const xy=g.map(k=>px(G.lon[k],G.lat[k])),xs=xy.map(q=>q[0]),ys=xy.map(q=>q[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const span=Math.hypot(x1-x0,y1-y0);
+  out.push({share,x:(x0+x1)/2,y:(y0+y1)/2,r:Math.max(9,span/2+2.5*view.s/111.2+3)})}
+ // on small maps neighbouring rings overlap: join them into one ring with the combined share
+ for(let i=0;i<out.length;i++)for(let j=i+1;j<out.length;j++){const a=out[i],b=out[j],d=Math.hypot(a.x-b.x,a.y-b.y);if(d>=a.r+b.r)continue;
+  const R=Math.max(a.r,b.r,(d+a.r+b.r)/2),f=d&&R>Math.max(a.r,b.r)?(R-a.r)/d:a.r>=b.r?0:1;
+  out[i]={share:a.share+b.share,x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,r:R};out.splice(j,1);i=-1;break}
+ return out.sort((a,b)=>b.share-a.share);
+}
+function drawHotspots(p){
+ const spots=hotspots(p),taken=spots.map(s=>[s.x-s.r,s.y-s.r,s.x+s.r,s.y+s.r]);
+ ctx.lineCap='round';
+ for(const s of spots)for(const[w,c]of[[4,'rgba(8,20,30,.85)'],[2.2,'#fff']]){ctx.setLineDash([.1,5]);ctx.lineWidth=w;ctx.strokeStyle=c;ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,7);ctx.stroke()}
+ ctx.setLineDash([]);if(timer)return; // percentages only when still, they are unreadable in motion
+ ctx.font='600 13px Barlow,sans-serif';ctx.textAlign='left';ctx.textBaseline='middle';
+ spots.forEach((s,n)=>{const label=Math.round(s.share*100)+'%',w=ctx.measureText(label).width+12,h=20,g=s.r+5;
+  for(const[x,y]of[[s.x-g-w,s.y-h/2],[s.x+g,s.y-h/2],[s.x-w/2,s.y+g],[s.x-w/2,s.y-g-h],[s.x-g-w,s.y+s.r],[s.x-g-w,s.y-s.r-h],[s.x+s.r,s.y+s.r]]){
+   if(x<view.fx+4||y<view.fy+4||x+w>view.W-view.fx-4||y+h>view.H-view.fy-4||taken.some((b,m)=>m!==n&&x<b[2]&&x+w>b[0]&&y<b[3]&&y+h>b[1]))continue;
+   taken.push([x,y,x+w,y+h]);ctx.fillStyle='rgba(8,20,30,.85)';ctx.beginPath();ctx.rect(x,y,w,h);ctx.fill();ctx.fillStyle='#fff';ctx.fillText(label,x+6,y+h/2+.5);return}});
+}
+function draw(){
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(base,0,0);
+ ctx.setTransform(view.dpr,0,0,view.dpr,0,0);
+ const p=frames[t];
+ if(p){
+  const cc=new Uint32Array(N);for(let k=0;k<N;k++){const v=p[k];if(v>=MINV)cc[k]=LUT[Math.min(255,Math.round((Math.log10(v)+5)/3*255))]}
+  const ic=img.getContext('2d'),id=ic.createImageData(img.width,img.height),buf=new Uint32Array(id.data.buffer);
+  for(let i=0;i<look.length;i++){const k=look[i];if(k>=0)buf[i]=cc[k]}
+  ic.putImageData(id,0,0);
+  ctx.save();inner(ctx);ctx.clip();lakePath(ctx);ctx.clip('evenodd');ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,view.W,view.H);ctx.restore();
+ }
+ ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(names,0,0);ctx.setTransform(view.dpr,0,0,view.dpr,0,0);
+ if(p&&t>0)drawHotspots(p);
+ if(release>=0){const[x,y]=px(G.lon[release],G.lat[release]);
+  ctx.lineWidth=2.5;ctx.strokeStyle='#fff';ctx.beginPath();ctx.arc(x,y,view.big?8:4.5,0,7);ctx.stroke();
+  ctx.lineWidth=1.2;ctx.strokeStyle='#000';ctx.beginPath();ctx.arc(x,y,view.big?10:6.2,0,7);ctx.stroke();
+  if(!view.big){ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(names,0,0);ctx.setTransform(view.dpr,0,0,view.dpr,0,0)}} // on small charts the ring would hide the town's dot
+ if(keys&&aim>=0){const[x,y]=px(G.lon[aim],G.lat[aim]);for(const[c,w]of[['#000',5],['#fff',2]]){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){ctx.moveTo(x+a*5,y+b*5);ctx.lineTo(x+a*18,y+b*18)}ctx.stroke()}}
+}
+
+const dateAt=step=>new Date(2009,START[month],1+2*step);
+// which currents a run uses: adv follows the calendar, fixed keeps the release month, mean is the equal average of all six
+const mode=()=>['adv','fixed','mean'].find(id=>$(id).checked);
+const monthAt=step=>({adv:CAL[dateAt(step).getMonth()],fixed:month,mean:'mean'})[mode()];
+// the short message on the map: the prompt, a loading count, or a note that clears itself
+const PROMPT='Choose a spot on the lake to release plastic';
+let busy='',note=0,done=null; // done: the settings behind what is on screen
+function tell(msg,ms){clearTimeout(note);if(msg)hint.textContent=msg;hint.classList.toggle('off',!msg);if(ms)note=setTimeout(()=>tell(busy||(frames.length?'':PROMPT)),ms)}
+const say=msg=>{$('live').textContent=msg};
+// currents did not arrive: put the controls back to match what is on screen, and offer the same request again
+function failed(){
+ const want={release,month,mode:mode()};busy='';resume=false;
+ release=done?done.release:-1;if(done){pickMonth(done.month);$(done.mode).checked=true}
+ markPlace();drawAxis();tell(done?'':PROMPT);if(done)setT(t);else draw();
+ $('failText').textContent='The currents did not load, so this release could not run. Check your connection and try again.';$('fail').hidden=false;
+ $('retry').onclick=()=>{$('fail').hidden=true;playB.disabled||playB.focus({preventScroll:true});pickMonth(want.month);$(want.mode).checked=true;drawAxis();start(want.release)};
+}
+const markPlace=()=>{for(const b of $('places').children)b.setAttribute('aria-pressed',+b.dataset.k===release)};
+async function simulate(){
+ if(release<0)return false;
+ const id=++job,need=mode()==='mean'?MONTHS:[...new Set(Array.from({length:STEPS},(_,s)=>monthAt(s)))];
+ const Ms={};let got=0;const count=()=>{if(id===job&&got<need.length){busy=`Loading currents, ${got} of ${need.length} months…`;tell(busy)}};
+ $('fail').hidden=true;if(need.some(m=>!window.MONTHS?.[m]))count();
+ try{await Promise.all(need.map(async m=>{Ms[m]=await loadMonth(m);got++;if(busy)count()}))}
+ catch{if(id===job)failed();return false}
+ if(id!==job)return false;
+ busy='';tell('');
+ let p=new Float64Array(N);p[release]=1;const out=[p];
+ for(let s=0;s<STEPS;s++){
+  const m=monthAt(s),use=m==='mean'?MONTHS:[m],q=new Float64Array(N);
+  for(const M of use.map(x=>Ms[x]))for(let i=0;i<N;i++){const v=p[i]/use.length;if(!v)continue;for(let k=M.rowptr[i];k<M.rowptr[i+1];k++)q[M.col[k]]+=v*M.val[k]}
+  out.push(p=q);
+ }
+ frames=out;done={release,month,mode:mode()};
+ return true;
+}
+
+const kmTo=(k,r)=>Math.hypot((G.lon[k]-G.lon[r])*KM*KX,(G.lat[k]-G.lat[r])*KM);
+const shoreShare=p=>{let s=0;for(let k=0;k<N;k++)if(G.shore[k])s+=p[k];return s};
+// where a release started, in words: the nearest named place, with distance and direction once it is further off
+const whereFrom=r=>whereAt(G.lon[r],G.lat[r]);
+function whereAt(lon,lat){
+ let best=null,bd=1e9;for(const p of PLACES){const dx=(lon-p.dot[0])*KM*KX,dy=(lat-p.dot[1])*KM,d=Math.hypot(dx,dy);if(d<bd){bd=d;best={p,dx,dy}}}
+ const name=(best.p.water?'the ':'')+best.p.n;if(bd<9)return best.p.water?`the mouth of ${name}`:`just off ${name}`;
+ const dir=['east','northeast','north','northwest','west','southwest','south','southeast'][(Math.round(Math.atan2(best.dy,best.dx)/(Math.PI/4))+8)%8];
+ return `${Math.round(bd)} km ${dir} of ${name}`;
+}
+// where the plastic is now, in words: its biggest clusters and, unless they hold half of it, the third of the lake holding most
+function whereNow(p){
+ const c=clusters(p).slice(0,2),pc=v=>v>=.995?'<b>nearly all</b>':`<b>${Math.round(v*100)}%</b>`,at=q=>whereAt(q.lon,q.lat).replace(/^the mouth/,'at the mouth');
+ const first=c.length?`${pc(c[0].share)} of the plastic is in one cluster ${at(c[0])}`:'',second=c[1]?` and ${pc(c[1].share)} is in another ${at(c[1])}`:'';
+ if(c.reduce((a,q)=>a+q.share,0)>=.5)return first+second;
+ joined(0);let w=1e9,e=-1e9;for(const k of open){w=Math.min(w,G.lon[k]);e=Math.max(e,G.lon[k])}
+ const third=[0,0,0];for(let k=0;k<N;k++)if(p[k])third[Math.max(0,Math.min(2,Math.floor((G.lon[k]-w)/(e-w)*3)))]+=p[k];
+ const top=third.indexOf(Math.max(...third)),name=['western','middle','eastern'][top];
+ if(!c.length)return third[top]>=.5?`${pc(third[top])} of the plastic is in the ${name} third of the lake`:'the plastic is spread widely, with no third of the lake holding more than half of it';
+ return first+second+(third[top]>=.5?`. Altogether, ${pc(third[top])} is in the ${name} third of the lake`:'. The rest is spread widely');
+}
+// what to try next: a month half a year away, and the named place farthest from this one
+const nextMonth=()=>MONTHS[(MONTHS.indexOf(month)+3)%6];
+const nextPlace=()=>[...$('places').children].sort((a,b)=>kmTo(+b.dataset.k,release)-kmTo(+a.dataset.k,release))[0];
+function acts(){
+ const done=t===STEPS&&!timer;$('acts').hidden=false;$('other').hidden=!done;$('again').hidden=!done||mode()==='mean';$('copy').hidden=framed;
+ if(done){$('again').textContent=`Same place, in ${NAME[nextMonth()]}`;$('other').textContent=`Same month, from ${nextPlace().textContent}`}
+}
+function stats(){
+ if(!done||done.release!==release||done.month!==month||done.mode!==mode())return; // a new run is still loading
+ const p=frames[t];if(!p)return;
+ const d0=dateAt(t);
+ $('day').hidden=false;$('day').firstChild.nodeValue=`Day ${t*2} · ${d0.toLocaleDateString('en-US',{month:'short',day:'numeric'})} `;
+ $('day').lastChild.textContent=NAME[monthAt(Math.max(0,t-1))]+' currents';
+ sparkline();acts();
+ if(timer&&t%5&&t<STEPS)return; // in motion, let the figures settle long enough to read
+ const sorted=Array.from(p).sort((a,b)=>b-a);let acc=0,n=0;while(acc<0.9&&n<sorted.length)acc+=sorted[n++];
+ let d=0;for(let k=0;k<N;k++)if(p[k])d+=p[k]*kmTo(k,release);
+ const from=`${NAME[month]} release from ${whereFrom(release)}${{adv:'',fixed:`, with ${NAME[month]}'s currents all year`,mean:', with the average currents'}[mode()]}`;
+ $('result').innerHTML=t?`On day ${t*2} of this ${from}, ${whereNow(p)}. The share along the shore is <b>${Math.round(shoreShare(p)*100)}%</b>. On average the plastic is <b>${Math.round(d)} km</b> from where it started, and 90% of it is spread over <b>${(n*4).toLocaleString()} km²</b> of lake.`
+  :`Day 0 of this ${from}. All of the plastic starts in one 2 km square.`;
+}
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+// runs of equal values across the year (calendar months, or the current set in use), as fractions of it
+function spans(key){const out=[];for(let s=0;s<STEPS;s++){const v=key(s);if(!out.length||out[out.length-1].v!==v)out.push({v,a:s/STEPS});out[out.length-1].b=(s+1)/STEPS}return out}
+function drawAxis(){
+ const w=$('axis').clientWidth,pc=v=>(v*100).toFixed(3)+'%';
+ $('axis').innerHTML=spans(s=>dateAt(s).getMonth()).map(m=>`<span style="left:${pc(m.a)};width:${pc(m.b-m.a)}">${(m.b-m.a)*w<14?'':w<430?MON[m.v][0]:MON[m.v]}</span>`).join('')+
+  spans(monthAt).map(m=>{const room=(m.b-m.a)*w,name=m.v==='mean'?'Average of all six months':NAME[m.v];return`<b style="left:${pc(m.a)};width:${pc(m.b-m.a)}">${room>name.length*7+4?name:room>20?MON[START[m.v]]:room>9?MON[START[m.v]][0]:''}</b>`}).join('');
+ $('mnote').textContent=mode()==='mean'?'With the average currents, the month changes the dates but not the drift.':'The model has currents for these six months only.';
+ $('fixedText').textContent=`Keep ${NAME[month]}'s currents all year`;
+}
+let sparkYs=null;
+function sparkline(){
+ const box=$('spark');$('shorebox').hidden=!frames.length;
+ const svg=box.firstElementChild,W=box.clientWidth,H=box.clientHeight;if(!frames.length||!W)return;
+ if(!sparkYs||sparkYs.src!==frames){sparkYs=frames.map(shoreShare);sparkYs.src=frames}
+ const ys=sparkYs,L=40,x=i=>L+i/STEPS*(W-L-8),y=v=>10+(1-v)*(H-34),pct=v=>Math.round(v*100)+'%';
+ const ms=spans(s=>dateAt(s).getMonth()),cs=spans(monthAt).slice(1);$('jumps').hidden=!cs.length;
+ svg.innerHTML=[0,.5,1].map(v=>`<line x1="${L}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${L-7}" y="${y(v)+4}" text-anchor="end">${pct(v)}</text>`).join('')+
+  ms.map(m=>(m.b-m.a)*(W-L)<16?'':`<text x="${x((m.a+m.b)/2*STEPS)}" y="${H-5}" text-anchor="middle">${W<430?MON[m.v][0]:MON[m.v]}</text>`).join('')+
+  cs.map(c=>`<line x1="${x(c.a*STEPS)}" x2="${x(c.a*STEPS)}" y1="${y(1)}" y2="${y(0)}" style="stroke:var(--mute)" stroke-dasharray="2 3"/>`).join('')+
+  `<polyline fill="none" style="stroke:var(--ink)" stroke-width="2" stroke-linejoin="round" points="${ys.map((v,i)=>x(i).toFixed(1)+','+y(v).toFixed(1)).join(' ')}"/>`+
+  `<circle cx="${x(t)}" cy="${y(ys[t])}" r="5" style="fill:var(--ink);stroke:var(--bg)" stroke-width="2"/>`;
+ if(!timer)box.setAttribute('aria-label',`Line chart over one year. Share along the shore: ${pct(ys[15])} after 30 days, ${pct(ys[90])} after 180 days, ${pct(ys[STEPS])} after 364 days. Upright dotted lines mark where the currents change.`);
+}
+
+function setT(v){t=v;slider.value=v;slider.style.setProperty('--p',v/STEPS*100+'%');slider.setAttribute('aria-valuetext',`Day ${v*2}, ${dateAt(v).toLocaleDateString('en-US',{month:'long',day:'numeric'})}`);draw();stats();if(!timer||v%15===0)remember()}
+const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const place=k=>{const w=whereFrom(k);return /^(just|the mouth)/.test(w)?w.replace(/^the mouth/,'at the mouth'):w};
+function play(on){
+ clearTimeout(timer);timer=null;playB.classList.toggle('on',on);playB.setAttribute('aria-label',on?'Pause':'Play');
+ if(!on){if(frames.length){draw();stats();remember()}return}if(t>=STEPS)setT(0);
+  const tick=()=>{if(t>=STEPS){play(false);say('One year done. '+$('result').textContent);return}setT(t+1);next()},next=()=>{timer=setTimeout(tick,(calm()?250:t<15?240:80)*speed)};next();
+}
+let resume=false; // was it playing when the month or currents were changed? survives several quick changes
+async function rerun(){const keep=t;resume||=!!timer;play(false);drawAxis();if(release<0||!await simulate())return;const go=resume;resume=false;setT(keep);if(go)play(true)}
+async function start(k,at=0){
+ tell('');play(false);resume=false;release=k;markPlace();
+ if(!await simulate())return;slider.disabled=playB.disabled=false;setT(at);aim=k;
+ // with reduced motion the visitor decides when things move
+ if(!at&&!calm())play(true);else if(!at)tell('Press play, or drag the time slider',6000);
+ say(`Plastic released ${place(k)}, ${NAME[month]}. ${at?$('result').textContent:calm()?'Press play to start.':'Playing one year.'}`);
+}
+
+fig.addEventListener('click',e=>{
+ if(!G)return;const r=fig.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,[lon,lat]=unpx(x,y);
+ const k=cellNear(lon,lat,2.5),dist=q=>Math.hypot(q.x-x,q.y-y),near=[...towns].sort((a,b)=>dist(a)-dist(b))[0];
+ // on a town's dot or name, release from that town; a near miss counts too, but only where the lake itself was not hit
+ const town=near&&dist(near)<=7?near:towns.find(q=>x>=q.box[0]&&x<=q.box[2]&&y>=q.box[1]&&y<=q.box[3])||(near&&dist(near)<=22&&!(k>=0&&joined(k))?near:null);
+ if(town)return start(town.p.k);
+ if(k<0)return tell('That spot is on land. Choose a spot on the water.',1800);
+ if(!joined(k))return tell('Plastic cannot leave that water in this model. Try the open lake.',2600);
+ start(k);
+});
+let open=null; // cells joined to the main lake; the grid also has a few cut-off side waters and strays on its edge
+function joined(k){
+ if(!open){open=new Set([cellNear(-77.9,43.6,5)]);for(const a of open)for(const x of[-1,0,1])for(const y of[-G.nx,0,G.nx]){const j=cellAt[G.cells[a]+x+y];if(j>=0)open.add(j)}}
+ return open.has(k);
+}
+let aim=-1,keys=false,spoke=0; // aim: the cell the keyboard cross-hair is on; keys: whether it is showing
+fig.addEventListener('focus',()=>{if(!G||!fig.matches(':focus-visible'))return;keys=true;if(aim<0)aim=cellNear(-77.9,43.6,5);draw();if(!busy)tell('Arrow keys to aim, Enter to release'+(playB.disabled?'':', Space to play or pause'),4000)});
+fig.addEventListener('blur',()=>{if(keys){keys=false;draw()}});
+fig.addEventListener('keydown',e=>{
+ if(!G||e.ctrlKey||e.metaKey||e.altKey)return;
+ if(aim<0)aim=cellNear(-77.9,43.6,5);
+ if(e.key==='Enter'||e.key===' '){e.preventDefault();if(e.repeat)return;if(e.key===' '&&!playB.disabled)playB.click();else start(aim);return}
+ const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];if(!d)return;e.preventDefault();
+ // step 2 km, or 12 with Shift; where land is in the way, carry on to the water beyond it
+ for(let km=e.shiftKey?12:2;km<60;km+=2){const k=cellNear(G.lon[aim]+d[0]*km/(KM*KX),G.lat[aim]+d[1]*km/KM,1.5);if(k>=0&&k!==aim&&joined(k)){aim=k;break}}
+ keys=true;draw();clearTimeout(spoke);spoke=setTimeout(()=>say(whereFrom(aim)),350);
+});
+$('places').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&G)start(+b.dataset.k)});
+$('months').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ pickMonth(b.dataset.m);rerun()});
+function pickMonth(m){month=m;for(const x of $('months').children)x.setAttribute('aria-pressed',x.dataset.m===m)}
+$('speed').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;speed=+b.dataset.v;for(const x of $('speed').children)x.setAttribute('aria-pressed',x===b)});
+const showMap=()=>fig.scrollIntoView({block:'nearest',behavior:calm()?'auto':'smooth'});
+$('again').addEventListener('click',()=>{pickMonth(nextMonth());drawAxis();playB.focus({preventScroll:true});showMap();start(release)});
+$('other').addEventListener('click',()=>{const k=+nextPlace().dataset.k;playB.focus({preventScroll:true});showMap();start(k)});
+
+// a link holds the spot, month, currents and day. Inside another page's frame our own address is not the one to share, so no button there
+const framed=window!==window.top;
+const address=()=>`#at=${G.lon[release].toFixed(3)},${G.lat[release].toFixed(3)}&month=${month}&day=${t*2}${{adv:'',fixed:'&currents=fixed',mean:'&currents=average'}[mode()]}`;
+// keep it in this page's address too, so a refresh brings the release back; the short wait groups quick slider moves
+let later=0;
+function remember(){clearTimeout(later);later=setTimeout(()=>{if(framed||!done||done.release!==release||done.month!==month||done.mode!==mode())return;try{history.replaceState(null,'',address())}catch{}},250)}
+$('copy').addEventListener('click',async()=>{
+ if(release<0)return;
+ const url=location.href.split('#')[0]+address();
+ try{await navigator.clipboard.writeText(url);$('linkbox').hidden=true;$('copy').textContent='Link copied';say('Link copied');setTimeout(()=>$('copy').textContent='Copy link to this release',2000)}
+ catch{$('linkbox').hidden=false;$('link').value=url;$('link').focus();$('link').select()}
+});
+function fromLink(){
+ const q=new URLSearchParams(location.hash.slice(1)),[lon,lat]=(q.get('at')||'').split(',').map(Number),k=q.has('at')?cellNear(lon,lat,2.5):-1;
+ if(!(k>=0&&joined(k)))return;
+ if(MONTHS.includes(q.get('month')))pickMonth(q.get('month'));
+ $({fixed:'fixed',average:'mean'}[q.get('currents')]||'adv').checked=true;drawAxis();
+ start(k,Math.max(0,Math.min(STEPS,Math.round(+q.get('day')/2)||0)));
+}
+addEventListener('hashchange',()=>{if(G)fromLink()});
+$('currents').addEventListener('change',rerun);
+slider.addEventListener('input',()=>{play(false);setT(+slider.value)});
+playB.addEventListener('click',()=>{const was=!!timer;play(!was);if(was)say($('result').textContent)});
+const ro=new ResizeObserver(()=>{if(!G)return;layout();drawBase();draw();drawAxis();sparkline()});
+const redrawBase=()=>{if(G&&view){drawBase();draw()}};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',redrawBase);
+new MutationObserver(redrawBase).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+// the chart is lettered on canvas, so redraw once its faces arrive
+if(document.fonts)Promise.all(['italic 500 20px "Barlow Semi Condensed"','600 14px "Barlow Semi Condensed"','500 11px Barlow'].map(f=>document.fonts.load(f))).then(redrawBase,()=>{});
+
+loadScript('data2km/grid.js').then(()=>{
+ G=window.GRID;N=G.cells.length;cellAt=new Int32Array(G.nx*G.ny).fill(-1);G.cells.forEach((c,k)=>cellAt[c]=k);
+ for(const p of PLACES){const b=document.createElement('button');b.type='button';b.textContent=p.n;b.dataset.k=p.k=cellNear(p.at[0],p.at[1],6);b.setAttribute('aria-pressed','false');$('places').append(b)}
+ layout();drawBase();draw();drawAxis();ro.observe(fig);tell(PROMPT);fromLink();
+ (async()=>{for(const m of new Set([month,...MONTHS]))await loadMonth(m).catch(()=>{})})(); // fetch currents in the background
+}).catch(()=>{
+ tell('');fig.removeAttribute('tabindex');$('failText').textContent='The lake map did not load. Check your connection and try again.';$('fail').hidden=false;$('retry').onclick=()=>location.reload();
+});
+}
+</script>
+</body>
+</html>
