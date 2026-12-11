@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lake Ontario Plastic Drift</title>
+<meta name="author" content="Matthew J. Hoffman and Juliette Daily">
 <meta name="claude:search" content="An interactive map of Lake Ontario where you choose a spot on the lake, release a single batch of floating plastic and watch where it drifts over the next year. The spread is shown as a glowing heatmap over a dark blue lake, with a time slider, season picker and running statistics. Similar to ocean plastic drift simulators built on Markov transition matrices.">
 <style>
 /* Barlow by the Barlow Project Authors, SIL Open Font License 1.1 (openfontlicense.org); kept here so the page works offline */
@@ -128,6 +129,9 @@ input[type=range]:disabled{opacity:.4;cursor:default}
 }
 @media(max-height:720px){.wrap{max-width:max(340px,min(1440px,calc(54svh*2.33 + 2*var(--pad))));padding-top:12px}header{padding-block:10px}.lede{max-width:none}}
 @media(max-width:620px){.wrap{padding-inline:0;padding-top:0}.sheet{border-width:0 0 2px}.fig{aspect-ratio:1.72/1}}
+.credit{padding:16px 18px 22px;border-top:1px solid var(--line);color:var(--mute);font-size:15px}.credit p{margin:0 0 4px;max-width:68ch}
+.credit a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--acc);text-decoration-thickness:1.5px;text-underline-offset:3px}.credit a:hover{text-decoration-thickness:3px}
+@container (min-width:740px){.credit{padding-inline:24px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -220,6 +224,10 @@ input[type=range]:disabled{opacity:.4;cursor:default}
   </ul>
  </div>
 </section>
+<footer class="credit">
+ <p>Created by <a href="https://www.matthewjhoffman.com/">Matthew J. Hoffman</a> and Juliette Daily, Rochester Institute of Technology.</p>
+ <p>More on plastics research at RIT: <a href="https://www.rit.edu/plasticsandenvironment/">RIT Center for Plastics and the Environment</a>.</p>
+</footer>
 </main></div>
 
 <script>
